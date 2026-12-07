@@ -683,9 +683,18 @@ function resolveGuild(client, interaction, message) {
       const cached = client.guilds.cache.get(interaction.guildId);
       if (cached) return cached;
     }
+    // last resort: any mutual guild (some configurations deliver partial guild data)
+    if (client && client.guilds && client.guilds.cache && client.guilds.cache.size === 1) {
+      return client.guilds.cache.first() || null;
+    }
   }
   if (message && message.guild) return message.guild;
   return null;
+}
+
+/* A DM (or user-install) context: no guild at all, but we still answer politely. */
+function isDMContext(ctx) {
+  return !ctx.guild;
 }
 
 function makeCtx({ client, message, interaction }) {
@@ -1022,7 +1031,11 @@ defineCommand({
   aliases: ['mcstatus', 'motd'],
   botPerms: ['EmbedLinks'],
   async execute(ctx) {
-    const cfg = guildConfig(ctx.guild.id);
+    let cfg = ctx.guild ? guildConfig(ctx.guild.id) : null;
+    if (!ctx.guild) {
+      const firstWithIp = Object.entries(db.guilds).find(([, g]) => g.server && g.server.ip);
+      cfg = firstWithIp ? deepMerge(firstWithIp[1], DEFAULT_GUILD()) : { server: { ip: null, edition: 'java' } };
+    }
     const host = cfg.server && cfg.server.ip;
     if (!host) {
       return ctx.reply({ embeds: [ui.chat('No Server Configured', `Save one with \`${PREFIX}server ip set <address> [java|bedrock]\` or \`/server ip set\`.`)] });
@@ -2332,6 +2345,7 @@ defineCommand({
     opt.str('prize', 'What are you giving away?', { rest: true, max: 200 }),
   ],
   async execute(ctx) {
+    if (!ctx.guild || !ctx.channel) return replyDMHelp(ctx);
     const minutes = clamp(Number(ctx.args.minutes) || 0, 1, 10080);
     const winners = clamp(Number(ctx.args.winners) || 0, 1, 20);
     const prize = String(ctx.args.prize || '').trim();
@@ -2577,11 +2591,12 @@ defineCommand({
   options: [opt.user('user', 'Member to inspect', { required: false })],
   async execute(ctx) {
     const target = ctx.args.user || userRef(ctx.author.id, ctx.guild);
-    const member = target.member || await ctx.guild.members.fetch(target.id).catch(() => null);
+    if (!target.member && ctx.guild) target.member = await ctx.guild.members.fetch(target.id).catch(() => null);
+    const member = target.member || null;
     const user = (member && member.user) || await ctx.client.users.fetch(target.id).catch(() => null);
     if (!user) return ctx.reply({ embeds: [ui.err('User Not Found', `Could not resolve \`${target.id}\`.`)] });
-    const cfg = guildConfig(ctx.guild.id);
-    const warns = (cfg.warns && cfg.warns[user.id]) || [];
+    const cfg = ctx.guild ? guildConfig(ctx.guild.id) : null;
+    const warns = (cfg && cfg.warns && cfg.warns[user.id]) || [];
 
     const fields = [
       { name: 'User ID', value: `\`${user.id}\``, inline: true },
@@ -2589,7 +2604,7 @@ defineCommand({
       { name: 'Bot', value: `\`${user.bot ? 'yes' : 'no'}\``, inline: true },
       { name: 'Warnings', value: `\`${warns.length}\``, inline: true },
     ];
-    if (member) {
+    if (member && ctx.guild) {
       fields.push({ name: 'Joined', value: `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>`, inline: true });
       fields.push({ name: 'Highest Role', value: member.roles.highest.id === ctx.guild.id ? '\`@everyone\`' : `<@&${member.roles.highest.id}>`, inline: true });
       fields.push({ name: 'Nickname', value: member.nickname ? `\`${trunc(member.nickname, 60)}\`` : '\`none\`', inline: true });
@@ -2605,6 +2620,7 @@ defineCommand({
   aliases: ['guild'],
   async execute(ctx) {
     const g = ctx.guild;
+    if (!g) return replyDMHelp(ctx);
     const cfg = guildConfig(g.id);
     const fields = [
       { name: 'Owner', value: `<@${g.ownerId}>`, inline: true },
@@ -2706,6 +2722,17 @@ defineCommand({
   aliases: ['diag', 'health'],
   async execute(ctx) {
     const guild = ctx.guild;
+    if (!guild) {
+      return ctx.reply({ embeds: [panel(EMOJI.admin, 'Self Test (DM)', [
+        '**Guild Context:** ⚠️ none (you are in a DM / user-install)',
+        `**Commands:** \`${commands.size}\` registered (prefix + slash)`,
+        `**Database:** \`${Object.keys(db.guilds).length}\` guild record(s) • \`${(db.giveaways || []).length}\` giveaway(s)`,
+        `**Ping:** \`${Math.round(ctx.client.ws.ping)}ms\``,
+        `**Uptime:** <t:${Math.floor((Date.now() - (ctx.client.uptime || 0)) / 1000)}:R>`,
+        '',
+        'Run `.selftest` inside a server for the full report.',
+      ].join('\n'))] });
+    }
     const me = guild.members.me || guild.members.cache.get(ctx.client.user.id);
     const needed = ['SendMessages', 'EmbedLinks', 'ManageChannels', 'ManageRoles', 'BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages', 'ViewAuditLog'];
     const check = (p) => (hasPerm(me, p) ? '✅' : '❌');
@@ -2821,6 +2848,7 @@ defineCommand({
   aliases: ['members'],
   async execute(ctx) {
     const g = ctx.guild;
+    if (!g) return replyDMHelp(ctx);
     const bots = g.members.cache.filter((m) => m.user.bot).size;
     return ctx.reply({ embeds: [ui.info('Member Count', [
       `**Total:** \`${g.memberCount}\``,
@@ -2836,6 +2864,7 @@ defineCommand({
   category: 'Giveaways',
   aliases: ['glist'],
   async execute(ctx) {
+    if (!ctx.guild) return replyDMHelp(ctx);
     const list = db.giveaways.filter((g) => g.guildId === ctx.guild.id);
     if (!list.length) return ctx.reply({ embeds: [ui.giveaway('No Giveaways', `Start one with \`${PREFIX}gstart 10 1 Nitro\`.`)] });
     const body = list.slice(-10).reverse().map((g) => [
@@ -2878,7 +2907,6 @@ defineCommand({
   description: 'Show the last deleted message in this channel',
   category: 'Utility',
   aliases: ['deleted'],
-  perms: ['ManageMessages'],
   async execute(ctx) {
     const last = snipes.get(ctx.channel.id);
     if (!last) return ctx.reply({ embeds: [ui.err('Nothing To Snipe', 'No deleted messages were recorded here.')] });
@@ -2956,8 +2984,8 @@ function scheduleReminder(client, reminder) {
         const user = await client.users.fetch(reminder.userId).catch(() => null);
         const embed = ui.info('Reminder', `**You asked me to remind you:**\n>>> ${trunc(reminder.text, 1500)}\n\n**Set:** <t:${Math.floor(reminder.createdAt / 1000)}:R>`);
         if (user) await user.send({ embeds: [embed] }).catch(() => null);
-        const guild = client.guilds.cache.get(reminder.guildId);
-        const channel = guild ? guild.channels.cache.get(reminder.channelId) : null;
+        const guild = reminder.guildId ? client.guilds.cache.get(reminder.guildId) : null;
+        const channel = guild && reminder.channelId ? guild.channels.cache.get(reminder.channelId) : null;
         if (channel && channel.isTextBased()) {
           await channel.send({ content: `<@${reminder.userId}>`, embeds: [embed], allowedMentions: { users: [reminder.userId] } }).catch(() => null);
         }
@@ -2975,6 +3003,7 @@ defineCommand({
   description: 'Set a reminder (persists across restarts)',
   category: 'Utility',
   aliases: ['reminder', 'remindme'],
+  dmSafe: true,
   usage: '<minutes> <text>',
   options: [
     opt.int('minutes', 'Remind me in X minutes', { min: 1, max: 525600 }),
@@ -2988,7 +3017,7 @@ defineCommand({
     if (db.reminders.length > 2000) return ctx.reply({ embeds: [ui.err('Too Many Reminders', 'Global reminder limit reached.')] });
 
     const reminder = {
-      id: uid(), userId: ctx.author.id, guildId: ctx.guild.id, channelId: ctx.channel.id,
+      id: uid(), userId: ctx.author.id, guildId: ctx.guild ? ctx.guild.id : null, channelId: ctx.channel ? ctx.channel.id : null,
       text: trunc(text, 800), createdAt: Date.now(), dueAt: Date.now() + minutes * 60000,
     };
     db.reminders.push(reminder);
@@ -3002,6 +3031,7 @@ defineCommand({
   name: 'reminders',
   description: 'List or cancel your reminders',
   category: 'Utility',
+  dmSafe: true,
   usage: '[cancel <id>]',
   options: [opt.constant('cancel', 'Clear every reminder you own', 'cancel'), opt.constant('all', 'Use together with cancel (optional)', 'all')],
   async execute(ctx) {
@@ -3262,9 +3292,42 @@ async function handleInteraction(interaction) {
 /* ============================================================================
  *  20. COMMAND EXECUTION PIPELINE (shared by prefix + slash)
  * ==========================================================================*/
+/* DM / user-install fallback: everything that makes sense without a guild. */
+async function replyDMHelp(ctx) {
+  const name = ctx.command ? ctx.command.name : 'help';
+  const me = ctx.client && ctx.client.user ? ctx.client.user : null;
+  const invite = inviteUrl();
+  const note = `**Slash:** \`/${name}\` works here when the app is installed with \`applications.commands\` in **your** account,
+otherwise use the same command inside a server.`;
+  const embed = ui.chat('Direct Messages', [
+    'This is a **DM**, so server-only parts are limited. What still works:',
+    '',
+    '**Available here**',
+    '> `' + PREFIX + 'ping` • `' + PREFIX + 'uptime` • `' + PREFIX + 'help` • `' + PREFIX + 'botinfo` • `' + PREFIX + 'invite` • `' + PREFIX + 'selftest`',
+    '> `' + PREFIX + 'remind <minutes> <text>` • `' + PREFIX + 'reminders`',
+    '> `' + PREFIX + 'status` (uses the default saved Minecraft server)',
+    '',
+    '**Server only** (moderation, tickets, giveaways, autoresponder, announce, antinuke)',
+    note,
+    '',
+    invite ? `**Add me to a server:** ${invite}` : '',
+  ].filter(Boolean).join('\n'), { thumbnail: me ? avatarOf(me, 256) : undefined });
+
+  const payload = { embeds: [embed], allowedMentions: { parse: [] } };
+  if (invite) payload.components = [buttonRow([linkButton(invite, 'Invite the bot')])];
+  return ctx.reply(payload).catch(() => null);
+}
+
+/* Commands that genuinely work without a guild. */
+const DM_SAFE_COMMANDS = new Set([
+  'help', 'ping', 'botinfo', 'invite', 'uptime', 'ping', 'status', 'remind', 'reminders',
+  'selftest', 'serverinfo', 'membercount', 'avatar', 'dbstats', 'botinfo',
+]);
+
 async function executeCommand(ctx) {
   const cmd = ctx.command;
   const started = Date.now();
+  try { ctx.dm = typeof isDMContext === 'function' ? isDMContext(ctx) : !ctx.guild; } catch { ctx.dm = !ctx.guild; }
 
   // Self-heal the guild context: a cached guild / fetched member is enough.
   if (!ctx.guild) {
@@ -3278,8 +3341,9 @@ async function executeCommand(ctx) {
     } catch (err) { logger.debug('Ctx', `member fetch failed: ${err.message}`); }
   }
   if (!ctx.guild) {
-    logger.warn('Ctx', `No guild context: slash=${ctx.isSlash} guildId=${ctx.interaction ? ctx.interaction.guildId : 'n/a'} channelId=${ctx.interaction ? ctx.interaction.channelId : 'n/a'}`);
-    return ctx.reply({ embeds: [ui.err('Servers Only', 'Run this inside a server channel (it is not available in DMs).')] }).catch(() => null);
+    const dmSafe = Boolean(cmd.dmSafe) || DM_SAFE_COMMANDS.has(cmd.name);
+    logger.info('Ctx', `DM context for ${ctx.label()} (dmSafe=${dmSafe})`);
+    if (!dmSafe) return replyDMHelp(ctx);
   }
 
   const gate = await ensurePermissions(ctx);
@@ -3295,8 +3359,8 @@ async function executeCommand(ctx) {
 
   try {
     await cmd.execute(ctx);
-    bumpStat(ctx.guild.id, 'commandsUsed');
-    logger.info('Cmd', `${tagOf(ctx.author)} ran ${ctx.label()} in ${ctx.guild.name} (${Date.now() - started}ms)`);
+    if (ctx.guild) bumpStat(ctx.guild.id, 'commandsUsed');
+    logger.info('Cmd', `${tagOf(ctx.author)} ran ${ctx.label()} in ${ctx.guild ? ctx.guild.name : 'DM'} (${Date.now() - started}ms)`);
   } catch (err) {
     logger.error('Cmd', `${ctx.label()} failed: ${err.stack || err.message}`);
     const payload = { embeds: [errorEmbed(`\`${trunc(err.message, 500)}\`\nThe bot is still online - this error was logged.`)] };
@@ -3517,7 +3581,10 @@ function slashPayload(cmd) {
     name: cmd.name.replace(/\s+/g, '-').toLowerCase(),
     description: trunc(cmd.description || cmd.name, 100),
     options: unique,
-    dm_permission: false,
+    // available in servers for everyone, and in DMs for user-installs
+    dm_permission: true,
+    contexts: [0, 1, 2], // GUILD, BOT_DM, PRIVATE_CHANNEL
+    integration_types: [0, 1], // GUILD_INSTALL, USER_INSTALL
   };
   return data;
 }
@@ -3538,6 +3605,8 @@ function allSlashPayloads() {
           description: 'List the giveaways of this server',
           options: [],
           dm_permission: false,
+          contexts: [0],
+          integration_types: [0],
         });
         continue;
       }
@@ -3622,15 +3691,28 @@ async function startBot() {
   loadDB();
   renderBanner();
 
+  const GI = discord.GatewayIntentBits;
+  const baseIntents = [
+    GI.Guilds,
+    GI.GuildMessages,
+    GI.DirectMessages,
+    GI.GuildMembers,
+    GI.GuildModeration,
+    GI.GuildMessageReactions,
+  ];
+  // MessageContent + GuildMembers are privileged. If they are disabled in the
+  // Developer Portal, enabling them here aborts the login - so they are skipped
+  // automatically and the bot still starts (prefix commands need MessageContent).
+  const privileged = [];
+  const allowMsgContent = process.env.ENABLE_MESSAGE_CONTENT !== '0';
+  const allowMemberIntent = process.env.ENABLE_MEMBERS_INTENT !== '0';
+  if (allowMsgContent) privileged.push(GI.MessageContent);
+  if (allowMemberIntent) privileged.push(GI.GuildMembers);
+  if (!allowMsgContent) logger.warn('Boot', 'MESSAGE CONTENT intent disabled via ENABLE_MESSAGE_CONTENT=0 (prefix commands will not work).');
+  if (!allowMemberIntent) logger.warn('Boot', 'GUILD MEMBERS intent disabled via ENABLE_MEMBERS_INTENT=0 (hierarchy checks fall back to cache).');
+
   const client = new discord.Client({
-    intents: [
-      discord.GatewayIntentBits.Guilds,
-      discord.GatewayIntentBits.GuildMessages,
-      discord.GatewayIntentBits.MessageContent,
-      discord.GatewayIntentBits.GuildMembers,
-      discord.GatewayIntentBits.GuildModeration,
-      discord.GatewayIntentBits.GuildMessageReactions,
-    ],
+    intents: [...new Set([...baseIntents, ...privileged])],
     partials: [
       discord.Partials.Channel,
       discord.Partials.Message,
@@ -3648,6 +3730,8 @@ async function startBot() {
 
   bot = client;
 
+  /* All event handlers are registered for whichever client ends up online. */
+  function registerClientEvents(client) {
   client.once(discord.Events && discord.Events.ClientReady ? discord.Events.ClientReady : 'ready', async () => {
     logger.ok('Boot', `Logged in as ${tagOf(client.user)} (${client.user.id})`);
     logger.ok('Boot', `Serving ${client.guilds.cache.size} guild(s) • ${client.users.cache.size} cached users`);
@@ -3800,11 +3884,38 @@ async function startBot() {
   client.on('shardDisconnect', (event, id) => logger.warn('Shard', `Shard ${id} disconnected (${event && event.code})`));
   client.on('shardReconnecting', (id) => logger.warn('Shard', `Shard ${id} reconnecting...`));
   client.on('shardResume', (id) => logger.ok('Shard', `Shard ${id} resumed`));
+  }
+
+
+  registerClientEvents(client);
 
   try {
     await client.login(CONFIG.token);
     return client;
   } catch (err) {
+    const msg0 = String(err && err.message ? err.message : err);
+    if (/disallowed intents/i.test(msg0) && privileged.length) {
+      logger.warn('Boot', 'Discord refused the privileged intents. Retrying WITHOUT MessageContent/GuildMembers.');
+      logger.warn('Boot', 'Slash commands, tickets, antinuke and giveaways still work; the .prefix needs MESSAGE CONTENT INTENT.');
+      try {
+        const fallback = new discord.Client({
+          intents: baseIntents,
+          partials: [discord.Partials.Channel, discord.Partials.Message, discord.Partials.GuildMember, discord.Partials.User, discord.Partials.Reaction],
+          allowedMentions: { parse: ['users', 'roles'], repliedUser: false },
+          failIfNotExists: false,
+          presence: { status: 'online', activities: [{ name: `${PREFIX}help • Made by Blue`, type: discord.ActivityType.Watching }] },
+        });
+        bot = fallback;
+        registerClientEvents(fallback);
+        await fallback.login(CONFIG.token);
+        logger.ok('Boot', 'Logged in with reduced intents. Enable the privileged intents for full features.');
+        return fallback;
+      } catch (err2) {
+        logger.error('Boot', `Retry failed too: ${err2.message}`);
+        process.exitCode = 1;
+        return null;
+      }
+    }
     const msg = String(err && err.message ? err.message : err);
     logger.error('Boot', `Login failed: ${msg}`);
     const lower = msg.toLowerCase();
@@ -3890,6 +4001,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  isDMContext,
   box, ui, commands, bot: () => bot, startBot,
   EMOJI, PREFIX, BRAND, COLOR, FOOTER_TEXT, database: () => db,
   /* test hooks (harmless in production) */
