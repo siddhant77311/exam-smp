@@ -37,7 +37,14 @@ const { Collection, EmbedBuilder } = djs;
 const captured = [];
 function capture(where, payload) {
   const norm = Array.isArray(payload?.embeds) ? payload.embeds : payload?.embeds ? [payload.embeds] : [];
-  captured.push({ where, embeds: norm.map(String), components: payload?.components || [], desc: norm.map((e) => (e.toJSON ? e.toJSON().description : '')).join('|') });
+  const jsons = norm.map((e) => (e.toJSON ? e.toJSON() : e));
+  captured.push({
+    where,
+    embeds: norm.map(String),
+    components: payload?.components || [],
+    desc: jsons.map((j) => j.description || '').join('|'),
+    fields: jsons.flatMap((j) => (j.fields || []).map((f) => `${f.name}: ${f.value}`)),
+  });
   // validate every embed: colour + footer
   for (const e of norm) {
     const json = e.toJSON ? e.toJSON() : e;
@@ -97,7 +104,7 @@ const textChannel = {
   isTextBased: () => true,
   permissionOverwrites: { cache: new Collection(), edit: async () => true },
   messages: {
-    fetch: async () => { const c = new Collection(); return c; },
+    fetch: async () => ({ id: '1234567890123456789', edit: async (p) => { capture('msg.edit', p); return true; }, delete: async () => true }),
     cache: new Collection(),
   },
   bulkDelete: async (n) => ({ size: n }),
@@ -149,6 +156,7 @@ const guild = {
   client,
 };
 textChannel.guild = guild;
+client.guilds.cache.set(guildId, guild);
 
 function memberRef(id) {
   if (id === author.id) return author;
@@ -192,7 +200,7 @@ async function runPrefix(line) {
   }
 }
 
-async function runSlash(cmdName, options = [], parent = null) {
+async function runSlash(cmdName, options = [], parent = null, sim = {}) {
   // wrap mentions/ids the way discord.js resolves them
   const flat = options.map(([name, value, type]) => {
     const raw = String(value);
@@ -211,8 +219,14 @@ async function runSlash(cmdName, options = [], parent = null) {
   }
   const interaction = {
     commandName: cmdName,
-    guild, guildId, channel: textChannel, channelId: textChannel.id,
-    user: author, member: author, client,
+    guild: sim.noGuild ? undefined : guild,
+    guildId: sim.dm ? undefined : guildId,
+    inGuild: () => !sim.dm,
+    channel: sim.noGuild ? undefined : textChannel,
+    channelId: sim.noGuild ? undefined : textChannel.id,
+    user: author,
+    member: sim.noMember ? undefined : author,
+    client,
     replied: false, deferred: false,
     options: { data },
     isChatInputCommand: () => true,

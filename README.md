@@ -165,7 +165,7 @@ Watches `channelDelete`, `roleDelete`, `guildBanAdd` through `fetchAuditLogs`.
 Persistent in `database.json`, timers auto-resume after a restart, live `<t:unix:R>` timestamp, double-entry toggling.
 
 ### ⚙️ Utility
-`help [command]`, `ping`, `botinfo`, `invite`, `serverinfo`, `userinfo`, `roleinfo`, `channelinfo`, `avatar`,
+`help [command]`, `ping`, `selftest` (guild/permission diagnostics), `botinfo`, `invite`, `serverinfo`, `userinfo`, `roleinfo`, `channelinfo`, `avatar`,
 `membercount`, `uptime`, `dashboard`, `dbstats`, `modlog #channel`, `welcome set #channel <msg>`, `rules #channel A;B;C`,
 `setprefix <new|reset>`, `say #channel Title | Body`, `poll Question | A | B`, `afk [reason]`, `snipe`, `remind <min> <text>`, `reminders [cancel]`.
 
@@ -203,3 +203,20 @@ node test/boot.js    # boot smoke test
 ---
 
 <p align="center"><b>Made by Blue</b></p>
+
+---
+
+## 🩺 Bot says “Servers Only” in a server?
+
+Fixed. The bot now self-heals a missing guild object (cached guild / fetched member) instead of failing closed,
+and only replies *“Servers Only”* for real DMs. If anything ever looks off, run:
+
+```bash
+.selftest      # or /selftest  -> guild context, caches, permissions, DB, module health
+```
+
+Then update an existing installation:
+
+```bash
+cd blue-bot && bash install.sh --update   # or: git pull && bash start.sh
+```
