@@ -222,6 +222,32 @@ const notDenied = { mustNotContain: NO_ERR };
     check('giveaway stored', { ok: false, error: 'no giveaway stored' });
   }
 
+  /* ---------------- guild-context self-heal (the "Servers Only" bug) ---------------- */
+  {
+    // A) interaction without a guild object but with guildId -> must recover from the cache
+    const res = await H.runSlash('ping', [], null, { noGuild: true, noMember: true });
+    check('slash   recovers missing guild object', res, { mustNotContain: ['Servers Only'] });
+
+    // B) slash where interaction.guild exists but member is partial -> must still work
+    const res2 = await H.runSlash('help', [['command', 'ping']], null, { noMember: true });
+    check('slash   recovers missing member object', res2, { mustNotContain: ['Servers Only', 'Permission Denied'] });
+
+    // C) real DM (no guildId) -> friendly message, no crash
+    const res3 = await H.runSlash('ping', [], null, { dm: true, noGuild: true, noMember: true });
+    check('slash   DM gets a friendly reply', res3, { mustContain: ['Servers Only'] });
+
+    // D) prefix command still works with a cached guild
+    check('prefix  guild context intact', await H.runPrefix(`${P}ping`), { mustContain: ['Pong', 'Pinging'] });
+  }
+
+  /* ---------------- /selftest ---------------- */
+  {
+    const res = await H.runSlash('selftest', [], null, {});
+    check('slash   /selftest', res, { mustContain: ['Self Test', 'Guild Context', 'Bot Permissions'] });
+    const res2 = await H.runPrefix(`${P}selftest`);
+    check('prefix  .selftest', res2, { mustContain: ['Self Test'] });
+  }
+
   /* ---------------- poll buttons / snipe event / reminders cancel ---------------- */
   {
     const pollId = [...bot.__polls.keys()].pop();

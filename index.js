@@ -676,12 +676,29 @@ function getCategoryColor(category) {
   return COLOR; // every box uses the seamless dark container colour
 }
 
+function resolveGuild(client, interaction, message) {
+  if (interaction) {
+    if (interaction.guild) return interaction.guild;
+    if (interaction.guildId && client && client.guilds && client.guilds.cache) {
+      const cached = client.guilds.cache.get(interaction.guildId);
+      if (cached) return cached;
+    }
+  }
+  if (message && message.guild) return message.guild;
+  return null;
+}
+
 function makeCtx({ client, message, interaction }) {
   const isSlash = Boolean(interaction);
-  const guild = isSlash ? interaction.guild : message.guild;
-  const channel = isSlash ? interaction.channel : message.channel;
-  const author = isSlash ? interaction.user : message.author;
-  const member = isSlash ? interaction.member : message.member;
+  const guild = resolveGuild(client, interaction, message);
+  const channel = (isSlash ? interaction.channel : message.channel)
+    || (guild && guild.channels && guild.channels.cache ? guild.channels.cache.get(isSlash ? interaction.channelId : message.channelId) : null)
+    || null;
+  const author = (isSlash ? interaction.user : message.author) || null;
+  let member = (isSlash ? interaction.member : message.member) || null;
+  if (!member && guild && author && guild.members && guild.members.cache) {
+    member = guild.members.cache.get(author.id) || null;
+  }
 
   const ctx = {
     client,
@@ -2253,7 +2270,7 @@ async function finishGiveaway(client, gw, { reroll = false } = {}) {
 
     if (channel && channel.isTextBased()) {
       const msg = await channel.messages.fetch(gw.messageId).catch(() => null);
-      if (msg) await msg.edit({ embeds: [giveawayEmbed(gw)], components: [giveawayRow(gw)] }).catch(() => null);
+      if (msg && typeof msg.edit === 'function') await msg.edit({ embeds: [giveawayEmbed(gw)], components: [giveawayRow(gw)] }).catch(() => null);
       const ping = winners.length ? winners.map((id) => `<@${id}>`).join(', ') : null;
       await channel.send({
         embeds: [ui.giveaway('Giveaway Ended', winners.length
@@ -2681,6 +2698,35 @@ function helpCommandEmbed(cmd) {
     ].filter(Boolean).join('\n'),
   );
 }
+
+defineCommand({
+  name: 'selftest',
+  description: 'Diagnose guild context, permissions and module health',
+  category: 'Utility',
+  aliases: ['diag', 'health'],
+  async execute(ctx) {
+    const guild = ctx.guild;
+    const me = guild.members.me || guild.members.cache.get(ctx.client.user.id);
+    const needed = ['SendMessages', 'EmbedLinks', 'ManageChannels', 'ManageRoles', 'BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages', 'ViewAuditLog'];
+    const check = (p) => (hasPerm(me, p) ? '✅' : '❌');
+    const cfg = guildConfig(guild.id);
+
+    return ctx.reply({ embeds: [panel(EMOJI.admin, 'Self Test', 'Live diagnostics of this server', {
+      fields: [
+        { name: 'Guild Context', value: `✅ \`${guild.id}\` (${guild.name})`, inline: false },
+        { name: 'Member Cache', value: `✅ \`${guild.members.cache.size}\` members`, inline: true },
+        { name: 'Channel Cache', value: `✅ \`${guild.channels.cache.size}\` channels`, inline: true },
+        { name: 'Role Cache', value: `✅ \`${guild.roles.cache.size}\` roles`, inline: true },
+        { name: 'Bot Permissions', value: needed.map((p) => `${check(p)} ${p}`).join('\n'), inline: false },
+        { name: 'Database', value: `✅ \`database.json\` • ${Object.keys(db.guilds).length} guild record(s)`, inline: false },
+        { name: 'Commands', value: `✅ \`${commands.size}\` registered (prefix + slash)`, inline: false },
+        { name: 'Minecraft', value: cfg.server.ip ? `✅ \`${cfg.server.ip}\` (${cfg.server.edition})` : '⚪ not configured', inline: true },
+        { name: 'Antinuke', value: cfg.antinuke.enabled ? '✅ enabled' : '⚪ disabled', inline: true },
+        { name: 'Tickets', value: cfg.tickets.panelChannel ? '✅ panel set' : '⚪ no panel', inline: true },
+      ],
+    })] });
+  },
+});
 
 defineCommand({
   name: 'help',
@@ -3120,7 +3166,7 @@ async function joinGiveaway(interaction) {
   try {
     const channel = interaction.channel;
     const msg = channel ? await channel.messages.fetch(gw.messageId).catch(() => null) : null;
-    if (msg) await msg.edit({ embeds: [giveawayEmbed(gw)], components: [giveawayRow(gw)] });
+    if (msg && typeof msg.edit === 'function') await msg.edit({ embeds: [giveawayEmbed(gw)], components: [giveawayRow(gw)] });
   } catch (err) { logger.debug('Giveaway', `panel refresh failed: ${err.message}`); }
   return null;
 }
@@ -3220,8 +3266,20 @@ async function executeCommand(ctx) {
   const cmd = ctx.command;
   const started = Date.now();
 
+  // Self-heal the guild context: a cached guild / fetched member is enough.
   if (!ctx.guild) {
-    return ctx.reply({ embeds: [ui.err('Servers Only', 'This command only works inside a server.')] }).catch(() => null);
+    const repaired = resolveGuild(ctx.client, ctx.interaction, ctx.message);
+    if (repaired) ctx.guild = repaired;
+  }
+  if (ctx.guild && (!ctx.member || !ctx.member.permissions)) {
+    try {
+      const fetched = await ctx.guild.members.fetch(ctx.author.id);
+      if (fetched) ctx.member = fetched;
+    } catch (err) { logger.debug('Ctx', `member fetch failed: ${err.message}`); }
+  }
+  if (!ctx.guild) {
+    logger.warn('Ctx', `No guild context: slash=${ctx.isSlash} guildId=${ctx.interaction ? ctx.interaction.guildId : 'n/a'} channelId=${ctx.interaction ? ctx.interaction.channelId : 'n/a'}`);
+    return ctx.reply({ embeds: [ui.err('Servers Only', 'Run this inside a server channel (it is not available in DMs).')] }).catch(() => null);
   }
 
   const gate = await ensurePermissions(ctx);
@@ -3670,7 +3728,10 @@ async function startBot() {
     }
   });
 
-  client.on('interactionCreate', handleInteraction);
+  client.on('interactionCreate', (interaction) => {
+    logger.debug('Interaction', `type=${interaction.type} guildId=${interaction.guildId} inGuild=${Boolean(interaction.inGuild && interaction.inGuild())}`);
+    return handleInteraction(interaction);
+  });
 
   client.on('messageDelete', (message) => {
     try {
