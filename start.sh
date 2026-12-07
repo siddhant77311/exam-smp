@@ -43,12 +43,14 @@ ASCII
 # ---------------------------------------------------------------- arguments
 ARG_TOKEN=""
 RECONFIGURE=0
+INSTALL_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --token=*)      ARG_TOKEN="${arg#*=}" ;;
     --reconfigure)  RECONFIGURE=1 ;;
+    --install-only) INSTALL_ONLY=1 ;;
     -h|--help)
-      say "Usage: bash start.sh [--token=YOUR_TOKEN] [--reconfigure]"
+      say "Usage: bash start.sh [--token=YOUR_TOKEN] [--reconfigure] [--install-only]"
       exit 0 ;;
   esac
 done
@@ -123,19 +125,38 @@ else
   esac
 fi
 
+if [ "$need_token" = "1" ] && [ "$INSTALL_ONLY" = "1" ]; then
+  need_token=0
+  warn "No token yet - run: bash start.sh"
+fi
+
 if [ "$need_token" = "1" ]; then
   say "${BOLD}How to get your bot token (30 seconds)${RESET}"
   say "  ${DIM}1.${RESET} Open ${CYAN}https://discord.com/developers/applications${RESET}"
   say "  ${DIM}2.${RESET} Pick your app -> ${BOLD}Bot${RESET} -> ${BOLD}Reset Token${RESET} -> Copy"
   say "  ${DIM}3.${RESET} Paste it below (input is hidden) and press Enter"
   say ""
+  ATTEMPTS=0
   while [ -z "$CURRENT_TOKEN" ]; do
+    ATTEMPTS=$((ATTEMPTS + 1))
+    if [ "$ATTEMPTS" -gt 5 ]; then
+      err "Too many invalid attempts."
+      break
+    fi
     printf '%s?%s Paste your bot TOKEN: ' "$MAGENTA" "$RESET"
+    TOKEN_INPUT=""
     if [ -t 0 ]; then
-      IFS= read -rs TOKEN_INPUT || true
+      if ! IFS= read -rs TOKEN_INPUT; then
+        say ""
+        err "No input received (the terminal/pipe was closed)."
+        break
+      fi
       say ""
     else
-      IFS= read -r TOKEN_INPUT || true
+      if ! IFS= read -r TOKEN_INPUT; then
+        err "No input received (stdin is not a terminal)."
+        break
+      fi
     fi
     TOKEN_INPUT="$(printf '%s' "${TOKEN_INPUT:-}" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^Bot //')"
     if [ -z "$TOKEN_INPUT" ]; then
@@ -147,6 +168,16 @@ if [ "$need_token" = "1" ]; then
       *) err "That does not look like a bot token (expected 3 parts separated by dots)." ;;
     esac
   done
+
+  if [ -z "$CURRENT_TOKEN" ]; then
+    say ""
+    err "No token was saved, so the bot was not started."
+    say "  Run this again and paste the token when asked:"
+    say "      ${BOLD}bash start.sh${RESET}"
+    say "  Or start without a prompt:"
+    say "      ${BOLD}bash start.sh --token=YOUR_BOT_TOKEN${RESET}"
+    exit 1
+  fi
 fi
 
 env_set TOKEN "$CURRENT_TOKEN"
@@ -205,6 +236,14 @@ fi
 # ---------------------------------------------------------------- start
 chmod +x start.sh 2>/dev/null || true
 mkdir -p logs transcripts 2>/dev/null || true
+
+if [ "$INSTALL_ONLY" = "1" ]; then
+  say ""
+  ok "Install complete - template ready in $(pwd)"
+  say ""
+  say "  Start the bot with:  ${BOLD}bash start.sh${RESET}"
+  exit 0
+fi
 
 say ""
 say "${GREEN}${BOLD}Starting the bot...${RESET} ${DIM}(Ctrl+C to stop)${RESET}"

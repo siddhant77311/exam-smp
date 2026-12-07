@@ -10,13 +10,26 @@
 
 ## ⚡ One-command install (VPS, no Docker needed)
 
-SSH into your VPS and run **one command** — it asks for your bot token, saves it, installs everything and starts the bot:
+**Option 1 — copy-paste one line (nothing else needed):**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/siddhant77311/exam-smp/main/install.sh)
+```
+
+It installs `git` / `curl` / **Node.js 18+** if they are missing, downloads the bot into `./blue-bot`,
+then asks for your token (hidden input) and boots the bot. If your shell refuses `<(...)`, use:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/siddhant77311/exam-smp/main/install.sh | bash
+```
+
+**Option 2 — clone and run:**
 
 ```bash
 git clone https://github.com/siddhant77311/exam-smp.git blue-bot && cd blue-bot && bash start.sh
 ```
 
-It will show you:
+Either way you will see:
 
 ```
 ? Paste your bot TOKEN:
@@ -24,18 +37,14 @@ It will show you:
 
 Paste the token (input is hidden), press Enter — the bot boots. Done. 🎉
 
-Next time you only need:
-
-```bash
-bash start.sh
-```
-
-Other options:
+Re-runs are cheap (`bash start.sh` inside the folder), and you can also use:
 
 ```bash
 bash start.sh --token=YOUR_TOKEN   # fully non-interactive
 bash start.sh --reconfigure        # replace the saved token
 TOKEN=YOUR_TOKEN bash start.sh     # token from environment
+bash start.sh --install-only       # install deps only, do not start
+bash install.sh --update           # refresh the code, keep .env + database.json
 ```
 
 > ⚠️ **Enable the intents first** (10 seconds): Developer Portal → your app → **Bot** →
@@ -68,7 +77,8 @@ pm2 save && pm2 startup
 | `package.json` | dependencies (`discord.js`, `dotenv`, `axios`) |
 | `.env` | `TOKEN`, `CLIENT_ID`, `PREFIX`, custom emoji IDs |
 | `index.js` | **the entire bot** — commands, slash registration, buttons, audit-log listeners, database |
-| `start.sh` | one-command installer/launcher (asks for the token) |
+| `start.sh` | one-command setup/launcher (asks for the token, installs deps, boots) |
+| `install.sh` | universal one-liner installer (`curl \| bash`) — installs Node/git, downloads, runs `start.sh` |
 | `database.json` | auto-created on first run, persists everything |
 
 Extras included for convenience: `README.md`, `.env.example`, `.gitignore`, `test/` (local smoke tests).
