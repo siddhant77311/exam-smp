@@ -1,0 +1,21 @@
+# dependencies
+node_modules/
+
+# secrets (NEVER commit a real bot token)
+.env.local
+.env.production
+*.env.bak
+# NOTE: .env is committed as an EMPTY template so the 3-file deliverable is complete.
+#       Keep TOKEN= empty before every commit, or run: git rm --cached .env
+
+# runtime data created by the bot
+database.json
+database.json.tmp
+logs/
+
+# transcripts & misc
+transcripts/
+*.log
+.DS_Store
+Thumbs.db
+test/slash-payloads.json
