@@ -204,6 +204,22 @@ node test/boot.js    # boot smoke test
 
 <p align="center"><b>Made by Blue</b></p>
 
+
+---
+
+## 🌍 Where the bot works (server + DM)
+
+* **Slash commands** are registered with `contexts: [0, 1, 2]` and `integration_types: [0, 1]`,
+  so they appear both **in servers** and **in your DMs** (user-install).
+* Works in DMs without any config: `ping`, `help`, `botinfo`, `invite`, `uptime`, `status`, `remind`, `reminders`, `userinfo`, `avatar`, `selftest`, `dbstats`.
+* Server-only commands (moderation, tickets, giveaways, autoresponder, announce, antinuke) answer with a short
+  “**Available here / Server only**” guide in DMs instead of an error.
+* `MESSAGE CONTENT` / `GUILD MEMBERS` are **privileged** intents: if the Developer Portal has them off, the bot now
+  **retries the login without them** (slash commands, tickets, antinuke, giveaways keep working) instead of dying.
+  Set `ENABLE_MESSAGE_CONTENT=0` / `ENABLE_MEMBERS_INTENT=0` in `.env` to skip them from the start.
+* Want it in DMs? Install with **`applications.commands`** scope (the invite printed at boot already includes it),
+  or use **Install Link → User Install** in the Developer Portal.
+
 ---
 
 ## 🩺 Bot says “Servers Only” in a server?

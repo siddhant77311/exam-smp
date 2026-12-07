@@ -232,9 +232,15 @@ const notDenied = { mustNotContain: NO_ERR };
     const res2 = await H.runSlash('help', [['command', 'ping']], null, { noMember: true });
     check('slash   recovers missing member object', res2, { mustNotContain: ['Servers Only', 'Permission Denied'] });
 
-    // C) real DM (no guildId) -> friendly message, no crash
-    const res3 = await H.runSlash('ping', [], null, { dm: true, noGuild: true, noMember: true });
-    check('slash   DM gets a friendly reply', res3, { mustContain: ['Servers Only'] });
+    // C) real DM: DM-safe commands work, guild-only ones explain instead of dead-ending
+    const dmPing = await H.runSlash('ping', [], null, { dm: true, noGuild: true, noMember: true });
+    check('slash   /ping works in DM', dmPing, { mustContain: ['Pong', 'Pinging'], mustNotContain: ['Servers Only'] });
+
+    const dmGiveaway = await H.runSlash('gstart', [['minutes', 1, 4], ['winners', 1, 4], ['prize', 'x']], null, { dm: true, noGuild: true, noMember: true });
+    check('slash   guild-only command explains DM limits', dmGiveaway, { mustContain: ['Direct Messages', 'Available here', 'Server only'] });
+
+    const dmHelp = await H.runSlash('help', [], null, { dm: true, noGuild: true, noMember: true });
+    check('slash   /help lists commands in DM', dmHelp, { mustContain: ['Command Guide', 'Moderation'] });
 
     // D) prefix command still works with a cached guild
     check('prefix  guild context intact', await H.runPrefix(`${P}ping`), { mustContain: ['Pong', 'Pinging'] });
